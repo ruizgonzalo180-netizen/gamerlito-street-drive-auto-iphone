@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "GTA VI · Street Drive",
-  "short_name": "GTA VI",
-  "start_url": "./?v=5",
+  "name": "GTA VI · Street Drive Auto",
+  "short_name": "GTA VI Auto",
+  "start_url": "./?v=1",
   "scope": "./",
   "display": "standalone",
   "orientation": "landscape",

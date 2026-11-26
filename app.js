@@ -1,4 +1,4 @@
-'use strict';
+import {clips, stickAt} from './controls-timeline.js?v=1';
 const $ = id => document.getElementById(id);
 const screenEl = $('screen');
 const picture = $('picture');
@@ -23,10 +23,9 @@ function setIcon(button, name) {
 }
 document.querySelectorAll('[data-icon]').forEach(button => setIcon(button, button.dataset.icon));
 
-const route = ['opening.mp4', 'curbside.mp4', 'drive-0.mp4', 'drive-1.mp4', 'drive-2.mp4']
-  .map(file => './' + file + '?v=4');
+const route = clips.map(clip => './' + clip.file + '?v=4');
 const WALK_START = 2.45;
-const SEATED = 16.35;
+const SEATED = 16.70;
 const held = new Set();
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -37,6 +36,12 @@ let queuedClip = null, activeObjectUrl = null, retryTimer, retries = 0;
 const playPrompt = $('play-prompt');
 const still = $('between');
 const stick = $('stick');
+const cueButtons = ['enter', 'sprint', 'gas', 'brake', 'camera'].map(id => $(id));
+const hasVideoFrames = typeof player.requestVideoFrameCallback === 'function';
+let frameId = null;
+let previewUntil = 0;
+let lastStickX = null, lastStickY = null;
+let stickPointer = null;
 
 function updateSoundButton() {
   $('sound').setAttribute('aria-label', player.muted ? 'Enable sound' : 'Mute sound');
@@ -54,6 +59,10 @@ function updateCamera() {
 }
 function resetInputs() {
   held.clear();
+  if (stickPointer !== null && stick.hasPointerCapture(stickPointer)) {
+    stick.releasePointerCapture(stickPointer);
+  }
+  stickPointer = null;
   stickX = stickY = 0;
   stick.style.removeProperty('--dx');
   stick.style.removeProperty('--dy');
@@ -83,13 +92,64 @@ function setControls(nextMode) {
   resetInputs();
   refreshView();
 }
-function updateScene(time = player.currentTime) {
+function sceneControls() {
+  if (scene === 'walking') return 'foot';
+  if (scene === 'driving') return 'car';
+  return null;
+}
+function updateScene(time) {
   let nextScene = 'driving';
   if (track === 0) nextScene = 'intro';
   if (track === 1 && time < SEATED) nextScene = time < WALK_START ? 'arrival' : 'walking';
-  if (nextScene === scene) return;
-  scene = nextScene;
-  setControls(scene === 'walking' ? 'foot' : scene === 'driving' ? 'car' : null);
+  if (nextScene !== scene) {
+    previewUntil = 0;
+    scene = nextScene;
+  }
+  const naturalMode = sceneControls();
+  if (mode !== naturalMode && time >= previewUntil) setControls(naturalMode);
+}
+function paintControls(time) {
+  updateScene(time);
+  const clip = mode && mode === sceneControls() && !menuOpen ? clips[track] : null;
+  const [x, y] = clip ? stickAt(clip.stick, time) : [0, 0];
+  // Percentages are relative to the thumb, so travel scales with the actual HUD.
+  const dx = Math.round(x * 585) / 10, dy = Math.round(y * 585) / 10;
+  if (dx !== lastStickX || dy !== lastStickY) {
+    stick.style.setProperty('--auto-x', dx + '%');
+    stick.style.setProperty('--auto-y', dy + '%');
+    stick.classList.toggle('moving', dx !== 0 || dy !== 0);
+    lastStickX = dx;
+    lastStickY = dy;
+  }
+  for (const button of cueButtons) {
+    const intervals = clip?.buttons[button.id];
+    const pressed = intervals?.some(([start, end]) => time >= start && time < end) ?? false;
+    if (button.classList.contains('cued') !== pressed) button.classList.toggle('cued', pressed);
+  }
+}
+function stopControlFrames() {
+  if (frameId === null) return;
+  if (hasVideoFrames) player.cancelVideoFrameCallback(frameId);
+  else cancelAnimationFrame(frameId);
+  frameId = null;
+}
+function startControlFrames() {
+  if (frameId !== null || !track || document.hidden || player.paused || player.ended) return;
+  const currentRevision = revision;
+  function present(time) {
+    if (currentRevision !== revision) return;
+    frameId = null;
+    paintControls(time);
+    startControlFrames();
+  }
+  frameId = hasVideoFrames
+    ? player.requestVideoFrameCallback((_, frame) => present(frame.mediaTime))
+    : requestAnimationFrame(() => present(player.currentTime));
+}
+function previewMode(nextMode) {
+  previewUntil = player.currentTime + 1.1;
+  setControls(nextMode);
+  paintControls(player.currentTime);
 }
 function nextTrack() {
   return track + 1 < route.length ? track + 1 : 2;
@@ -140,6 +200,8 @@ async function ensurePlaying() {
   }
 }
 function openTrack(index, position = 0, retry = false) {
+  stopControlFrames();
+  previewUntil = 0;
   ++revision;
   clearTimeout(retryTimer);
   retryTimer = null;
@@ -164,7 +226,7 @@ function openTrack(index, position = 0, retry = false) {
   player.src = activeObjectUrl || route[index];
   player.load();
   if (previousUrl) URL.revokeObjectURL(previousUrl);
-  updateScene(position);
+  paintControls(position);
   refreshView();
   ensurePlaying();
 }
@@ -183,9 +245,20 @@ function handleMediaError() {
   $('error').hidden = false;
   playPrompt.hidden = true;
 }
-player.addEventListener('timeupdate', () => updateScene());
+player.addEventListener('timeupdate', () => {
+  if (frameId === null) paintControls(player.currentTime);
+});
+player.addEventListener('seeked', () => {
+  paintControls(player.currentTime);
+  startControlFrames();
+});
+for (const event of ['pause', 'waiting', 'seeking', 'emptied', 'error']) {
+  player.addEventListener(event, stopControlFrames);
+}
 player.addEventListener('playing', () => {
   still.hidden = playPrompt.hidden = true;
+  paintControls(player.currentTime);
+  startControlFrames();
   warmNext();
 });
 player.addEventListener('ended', () => {
@@ -193,9 +266,10 @@ player.addEventListener('ended', () => {
 });
 player.addEventListener('error', handleMediaError);
 function returnToApp() {
-  if (document.hidden) return;
+  if (document.hidden) { stopControlFrames(); return; }
   if (player.ended) openTrack(nextTrack());
   else if (player.paused) ensurePlaying();
+  else { paintControls(player.currentTime); startControlFrames(); }
 }
 document.addEventListener('visibilitychange', returnToApp);
 window.addEventListener('pageshow', returnToApp);
@@ -211,6 +285,7 @@ function setMenu(open) {
   menuOpen = open;
   resetInputs();
   refreshView();
+  paintControls(player.currentTime);
   if (open) $('resume').focus();
 }
 function navigate(index) {
@@ -222,8 +297,8 @@ $('menu-toggle').onclick = () => setMenu(true);
 $('resume').onclick = () => setMenu(false);
 $('restart').onclick = $('skip').onclick = () => navigate(1);
 $('quit').onclick = () => navigate(0);
-$('enter').onclick = () => setControls('car');
-$('exit').onclick = () => setControls('foot');
+$('enter').onclick = () => previewMode('car');
+$('exit').onclick = () => previewMode('foot');
 $('aim').onclick = () => { aimed = !aimed; refreshView(); };
 $('camera').onclick = () => { zoom = !zoom; refreshView(); };
 $('sound').onclick = () => {
@@ -268,16 +343,23 @@ function localVector(x, y) {
   return matchMedia('(orientation:portrait)').matches ? [y, -x] : [x, y];
 }
 function moveStick(event) {
-  const rect = stick.getBoundingClientRect(), r = rect.width * .34;
+  const rect = stick.getBoundingClientRect(), r = rect.width * .265;
   const [x, y] = localVector(event.clientX - rect.left - rect.width / 2, event.clientY - rect.top - rect.height / 2);
   const factor = Math.min(1, r / (Math.hypot(x, y) || 1));
   stickX = x * factor / r; stickY = y * factor / r;
   stick.style.setProperty('--dx', x * factor + 'px'); stick.style.setProperty('--dy', y * factor + 'px');
   updateCamera();
 }
-stick.onpointerdown = event => { stick.setPointerCapture(event.pointerId); moveStick(event); };
+stick.onpointerdown = event => {
+  if (stickPointer !== null) return;
+  stickPointer = event.pointerId;
+  stick.setPointerCapture(event.pointerId);
+  moveStick(event);
+};
 stick.onpointermove = event => { if (stick.hasPointerCapture(event.pointerId)) moveStick(event); };
-stick.onlostpointercapture = () => {
+stick.onlostpointercapture = event => {
+  if (event.pointerId !== stickPointer) return;
+  stickPointer = null;
   stickX = stickY = 0;
   stick.style.removeProperty('--dx'); stick.style.removeProperty('--dy');
   updateCamera();
@@ -298,7 +380,7 @@ window.addEventListener('keydown', event => {
   if (!$('error').hidden || !mode) return;
   if (event.key === 'Escape' && !event.repeat) { setMenu(!menuOpen); return; }
   if (menuOpen) return;
-  if (event.key.toLowerCase() === 'e' && !event.repeat) setControls(mode === 'foot' ? 'car' : 'foot');
+  if (event.key.toLowerCase() === 'e' && !event.repeat) previewMode(mode === 'foot' ? 'car' : 'foot');
   if (event.key === 'ArrowUp') { event.preventDefault(); hold(mode === 'car' ? 'gas' : 'sprint', true); }
   if (mode === 'car' && event.key === 'ArrowDown') { event.preventDefault(); hold('brake', true); }
 });
@@ -308,7 +390,7 @@ window.addEventListener('keyup', event => {
 });
 window.addEventListener('blur', resetInputs);
 player.muted = true;
-updateScene(0);
+paintControls(0);
 refreshView();
 if (player.error) handleMediaError(); else ensurePlaying();
 if (player.readyState >= 3) warmNext();

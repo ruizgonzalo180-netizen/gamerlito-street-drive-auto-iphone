@@ -35,7 +35,8 @@ h2,p{margin:0}
 .telemetry span{opacity:.72;font-size:.79em}
 .touch-area{pointer-events:auto;z-index:0}
 #stick{position:absolute;z-index:1;left:calc(var(--left) + 5cqw);bottom:calc(var(--bottom) + 3cqh);width:clamp(82px,24cqh,164px);aspect-ratio:1;background:#28292a24}
-#nub{width:45%;height:45%;position:absolute;top:27.5%;left:27.5%;border:1.6px solid #ffffff96;border-radius:50%;background:#afb1b23d;transform:translate(var(--dx,0px),var(--dy,0px))}
+#nub{width:45%;height:45%;position:absolute;top:27.5%;left:27.5%;border:1.6px solid #ffffff96;border-radius:50%;background:#afb1b23d;will-change:transform;transform:translate3d(var(--dx,var(--auto-x,0%)),var(--dy,var(--auto-y,0%)),0)}
+#stick.moving #nub,#stick:active #nub{background:#e0e2e784;border-color:#fffffff0;box-shadow:0 1px 5px #10131855}
 .action-set{position:absolute;right:calc(var(--right) + 2cqw);bottom:calc(var(--bottom) + 1cqh);width:calc(var(--control)*3.55);height:calc(var(--control)*3.05);pointer-events:none}
 .control{width:var(--control);height:var(--control);position:absolute;font-size:clamp(10px,2.6cqh,14px);font-weight:650;line-height:1.05;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:2px;padding:7px 2px 4px}
 .control svg{margin:0;max-height:25px}
@@ -44,6 +45,7 @@ h2,p{margin:0}
 .pos-enter{right:3%;top:0}.pos-aim{right:43%;top:29%}.pos-brake{right:45%;bottom:0}.pos-gas{right:0;bottom:0}
 .control.major{width:calc(var(--control)*1.2);height:calc(var(--control)*1.2);background:#292b2c4d}
 .control.down{background:#eff3f266;border-color:#ffffffe0}
+.action-set:not(:has(.down)) .control.cued,.tool.cued{background:#e8edf180;border-color:#fff;box-shadow:inset 0 0 0 1px #ffffffe0,0 1px 6px #10131866;color:white}
 #reticle{position:absolute;top:50%;left:50%;width:12px;height:12px;transform:translate(-50%,-50%);border:2px solid #fff9;border-radius:50%}
 #menu,#error{display:grid;place-items:center;background:#12141bb0;backdrop-filter:blur(9px);z-index:5}
 #menu{background:#10121742;backdrop-filter:none}
